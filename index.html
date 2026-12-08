@@ -50,7 +50,7 @@ tr.P td{background:var(--okbg)}tr.F td,tr.U td{background:var(--badbg)}tr.M td{b
 <button id="go">Check and add to list</button>
 <label class="btn" for="files">Choose files</label><input id="files" type="file" accept=".txt,.log,text/plain" multiple>
 </div>
-<div class="row"><label class="chk"><input type="checkbox" id="o2" checked> Accept a failed O2 calibration entry</label></div>
+<div class="row"><label class="chk"><input type="checkbox" id="o2" checked> Accept a failed O2 calibration entry</label><label class="chk"><input type="checkbox" id="old"> Also add earlier services from the same log</label></div>
 <p class="mut">Every completed service in a log (the ones ending in “Next service”) becomes its own report. Checking the same unit and service date again replaces its row. A log with no header can’t be matched, so it’s added as “Unknown”; type its S/N into the list.</p>
 </div>
 
@@ -107,7 +107,7 @@ function check(lines,model,acc){
 }
 
 function parse(text,label){
- const m=/Model:\s*HAMILTON-(\w+)/i.exec(text),sn=/S\/N:\s*(\S+)/i.exec(text);
+ const m=/Model:\s*HAMILTON-(\w+)/i.exec(text),sn=/S\/N:\s*(\S+)/i.exec(text),ex=/Export timestamp:\s*(\d{4}-\d{2}-\d{2})/i.exec(text);
  const L=[];
  for(const l of text.split(/\r?\n/)){const x=/^\s*(\d+)\|(\d{4}-\d{2}-\d{2}) ([\d:]+)\|([^|]*)\|(.*)$/.exec(l);if(x)L.push({i:+x[1],d:x[2],tm:x[3],ts:Date.parse(x[2]+"T"+x[3]),t:x[4].trim(),msg:x[5].trim()});}
  if(!L.length)return null;
@@ -118,9 +118,9 @@ function parse(text,label){
  const tested=c=>c.some(l=>(l.t==="Test"||l.t==="Calibration")&&!/^Temperature/.test(l.msg));
  let full=cl.filter(c=>c.some(l=>l.t==="Next service")),unf=false;
  if(!full.length){const f=cl.find(tested);if(f){full=[f];unf=true;}}
- const reps=full.map(c=>{
+ const reps=full.map((c,k)=>{
   const ns=c.find(l=>l.t==="Next service"),r=check(c,model,acc);
-  r.sn=sn?sn[1]:UNK;r.model=model||"?";r.iso=(ns||c[0]).d;r.date=dmy(r.iso);r.label=label;
+  r.sn=sn?sn[1]:UNK;r.model=model||"?";r.svc=(ns||c[0]).d;r.old=k>0;r.iso=k===0&&ex?ex[1]:r.svc;r.date=dmy(r.iso);r.label=label;
   if(unf)r.warn="No “Next service” line found, so this service may be unfinished.";
   return r;
  }).reverse();
@@ -128,16 +128,17 @@ function parse(text,label){
 }
 
 function addResults(chunks){
- let n=0,p=0,bad=0;
+ let n=0,p=0,sk=0;
  for(const c of chunks)for(const part of c.text.split(/(?=^-{5,}\r?\nModel:)/m)){
   const a=parse(part,c.label);if(!a)continue;p+=a.partial;
   for(const r of a.reps){
+   if(r.old&&!$("old").checked){sk++;continue;}
    n++;r.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
    const i=r.sn!==UNK?list.findIndex(x=>x.sn===r.sn&&x.model===r.model&&x.iso===r.iso):-1;
    if(i>=0){r.id=list[i].id;list[i]=r;}else list.push(r);
   }
  }
- $("msg").textContent=n?`Added ${n} report${n>1?"s":""}.${p?` Also found ${p} partial visit${p>1?"s":""} (not a full service, so not checked).`:""}`:"No log lines found. Lines should look like 12|2026-12-03 10:56:43|Test|…";
+ $("msg").textContent=n?`Added ${n} report${n>1?"s":""}.${p?` Also found ${p} partial visit${p>1?"s":""} (not a full service, so not checked).`:""}${sk?` ${sk} earlier service${sk>1?"s":""} skipped (tick the box to include them).`:""}`:"No log lines found. Lines should look like 12|2026-12-03 10:56:43|Test|…";
  save();render();
 }
 
@@ -166,7 +167,7 @@ function render(){
  $("det").innerHTML=list.map(r=>{
   const bad=r.items.filter(x=>x.s!=="P").map(x=>`<li><span class="pill ${x.s==="M"?"w":"f"}">${x.s==="M"?"Missing":"Problem"}</span> ${esc(x.n)}: ${SL[x.s]}${x.note?" – "+esc(x.note):""}</li>`);
   const nt=r.items.filter(x=>x.s==="P"&&x.note).map(x=>`<li><span class="pill w">Note</span> ${esc(x.n)}: ${esc(x.note)}</li>`);
-  return `<div class="card"><b>${esc(r.model)} · S/N ${esc(r.sn)}</b> <span class="mut">${esc(r.date)}</span> <span class="pill ${r.pass?"p":"f"}">${r.okc}/${r.total} OK</span>${r.warn?`<p class="mut">⚠ ${esc(r.warn)}</p>`:""}${bad.length?`<ul>${bad.join("")}</ul>`:""}${nt.length?`<ul>${nt.join("")}</ul>`:""}<details><summary>All tests</summary><div class="scroll"><table class="dt">${head}${trs(r)}</table></div></details></div>`;
+  return `<div class="card"><b>${esc(r.model)} · S/N ${esc(r.sn)}</b> <span class="mut">${esc(r.date)}${r.svc&&r.svc!==r.iso?" (service "+dmy(r.svc)+")":""}${r.old?" · earlier service":""}</span> <span class="pill ${r.pass?"p":"f"}">${r.okc}/${r.total} OK</span>${r.warn?`<p class="mut">⚠ ${esc(r.warn)}</p>`:""}${bad.length?`<ul>${bad.join("")}</ul>`:""}${nt.length?`<ul>${nt.join("")}</ul>`:""}<details><summary>All tests</summary><div class="scroll"><table class="dt">${head}${trs(r)}</table></div></details></div>`;
  }).join("");
 }
 
